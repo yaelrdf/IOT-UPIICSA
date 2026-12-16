@@ -2,13 +2,11 @@
 """
 IoT Network Security Monitor — Main Entry Point
 
-Usage:
-    sudo python3 -m src.monitor       # Run with default config
-    sudo python3 -m src.monitor -d    # Run with demo data
-    sudo python3 -m src.monitor -c config/config.yaml  # Run with custom config
-
-Or from src/ directory:
-    sudo python3 monitor.py
+Usage (from the repository root):
+    sudo python3 src/monitor.py                          # Default config
+    sudo python3 src/monitor.py -d                       # Load demo data
+    sudo python3 src/monitor.py -c config/config.yaml    # Custom config
+    sudo python3 src/monitor.py --no-web                 # Monitoring only
 
 Requires root/sudo for:
     - Packet capture (raw sockets)

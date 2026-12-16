@@ -2,7 +2,7 @@
 Main application orchestrator — coordinates all system components.
 Manages the scheduler, database, packet capture, analysis, alerting, and web UI.
 
-Run as: sudo python app.py (requires root for packet capture and ARP spoofing)
+Normally started through src/monitor.py, which also runs the web dashboard.
 """
 import logging
 import logging.handlers
@@ -209,12 +209,12 @@ def main():
     global cfg, db
 
     # Load config
-    cfg = load_config("config.yaml")
+    cfg = load_config("config/config.yaml")
     db = Database(cfg.database.path)
 
     # Setup logging
     init_logging()
-    log.info("Configuration loaded from config.yaml")
+    log.info("Configuration loaded from config/config.yaml")
 
     # Init components
     init_app()

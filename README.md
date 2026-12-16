@@ -1,234 +1,345 @@
 # Monitor de Seguridad de Redes IoT
 
-## Descripción
+> **Estado: proyecto archivado (diciembre 2026).** El repositorio ya no recibe
+> mantenimiento. El código se conserva como referencia académica; se verificó
+> que arranca y que el panel web funciona con la configuración y las versiones
+> listadas abajo. Consulta [Limitaciones conocidas](#limitaciones-conocidas)
+> antes de reutilizarlo.
 
-Sistema de monitoreo de seguridad de redes IoT basado en Raspberry Pi para detectar comportamiento malicioso en redes domésticas. Implementa múltiples técnicas de detección sin requerir modificaciones en la infraestructura de la red.
+Sistema de monitoreo de seguridad para redes IoT domésticas, pensado para
+ejecutarse en una Raspberry Pi (o cualquier equipo Linux) conectada a la misma
+red que los dispositivos. Descubre los dispositivos conectados, captura
+**metadatos** del tráfico (nunca el contenido), los compara contra fuentes
+públicas de inteligencia de amenazas y aplica reglas de detección de
+comportamiento anómalo. Los resultados se muestran en un panel web en español y,
+opcionalmente, se envían por correo electrónico.
 
-## Características Principales
+---
 
-✅ **Detección de Dispositivos**: Escaneo automático con ARP y búsqueda de vendedores  
-✅ **Captura de Paquetes**: Análisis de metadatos de red (nunca payload)  
-✅ **5 Motores de Detección**:
-   - Listas negras de IP conocidas
-   - Listas negras de dominios conocidos
-   - Detección de beaconing (Botnet C&C)
-   - Detección de anomalías geográficas
-   - Detección de alto volumen de datos
+## Tabla de contenidos
 
-✅ **Panel Web**: Dashboard interactivo con API REST  
-✅ **Alertas por Email**: Notificaciones automáticas de eventos críticos  
-✅ **Modo Activo**: ARP spoofing para bloquear tráfico de dispositivos comprometidos  
-✅ **Base de Datos**: Registro completo del historial de eventos  
+- [Características](#características)
+- [Tecnologías y frameworks](#tecnologías-y-frameworks)
+- [Arquitectura](#arquitectura)
+- [Estructura del repositorio](#estructura-del-repositorio)
+- [Requisitos](#requisitos)
+- [Instalación](#instalación)
+- [Configuración](#configuración)
+- [Ejecución](#ejecución)
+- [Instalación como servicio (systemd)](#instalación-como-servicio-systemd)
+- [Panel web y API REST](#panel-web-y-api-rest)
+- [Datos generados](#datos-generados)
+- [Limitaciones conocidas](#limitaciones-conocidas)
+- [Aviso de uso responsable](#aviso-de-uso-responsable)
+- [Documentación adicional](#documentación-adicional)
+- [Autores](#autores)
+- [Licencia](#licencia)
 
-## Instalación Rápida
+---
 
-### Requisitos
-- Python 3.7+
-- sudo/root (para captura de paquetes y ARP spoofing)
-- Raspberry Pi o Linux (x86/ARM)
+## Características
 
-### Pasos
+- **Descubrimiento de dispositivos** mediante escaneo ARP de la subred, con
+  identificación del fabricante a partir de la MAC (base OUI de Scapy) y
+  resolución inversa de nombre de host.
+- **Captura de metadatos de tráfico** (IP origen/destino, puerto, protocolo,
+  tamaño, consultas DNS) en sesiones periódicas.
+- **Cinco reglas de detección:**
+
+  | Regla | Evento | Severidad | Cómo funciona |
+  |---|---|---|---|
+  | Lista negra de IPs | `blacklist_ip` | crítica | La IP de destino aparece en una fuente de inteligencia descargada. |
+  | Lista negra de dominios | `blacklist_domain` | alta | Una consulta DNS capturada coincide con un dominio malicioso conocido. |
+  | *Beaconing* (C&C de botnet) | `beaconing` | alta | Conexiones repetidas al mismo `IP:puerto` con intervalos muy regulares (coeficiente de variación ≤ `beaconing_max_cv`, mínimo `beaconing_min_connections` conexiones). |
+  | Anomalía geográfica | `geo_anomaly` | media | El país de la IP de destino (vía ip-api.com) está en `geo_alert_countries`. |
+  | Alto volumen | `high_volume` | media | El dispositivo superó `volume_alert_kb_per_min` KB en el último minuto. |
+
+- **Inteligencia de amenazas** descargada de fuentes públicas (abuse.ch Feodo
+  Tracker, URLhaus, lista de nodos de salida Tor) y almacenada localmente.
+- **Panel web** (Flask + Bootstrap) con resumen, dispositivos, registro de
+  eventos con filtros e inteligencia de amenazas.
+- **API REST** JSON para integraciones.
+- **Alertas por correo** (SMTP) para eventos de severidad configurable.
+- **Modo demostración** con datos de ejemplo, para probar el panel sin root ni red real.
+- **Modo activo (experimental)** basado en ARP spoofing; ver
+  [Limitaciones conocidas](#limitaciones-conocidas).
+
+## Tecnologías y frameworks
+
+| Componente | Tecnología | Uso en el proyecto |
+|---|---|---|
+| Lenguaje | **Python 3** (≥ 3.7; probado con 3.13) | Todo el backend. |
+| Captura y red | **[Scapy](https://scapy.net/)** | Escaneo ARP, *sniffing* de paquetes, ARP spoofing, base OUI de fabricantes. |
+| Servidor web | **[Flask](https://flask.palletsprojects.com/)** (+ Jinja2, Werkzeug) | Panel HTML y API REST. |
+| Planificador | **[APScheduler](https://apscheduler.readthedocs.io/)** (`BackgroundScheduler`) | Tareas periódicas: descubrimiento, captura/análisis, actualización de inteligencia. |
+| HTTP | **[Requests](https://requests.readthedocs.io/)** | Descarga de listas negras y consultas de geolocalización. |
+| Configuración | **[PyYAML](https://pyyaml.org/)** + `dataclasses` | Lectura de `config/config.yaml` en objetos tipados. |
+| Base de datos | **SQLite 3** (módulo estándar `sqlite3`, modo WAL) | Dispositivos, eventos, conexiones, inteligencia y caché geográfica. |
+| Correo | `smtplib` (biblioteca estándar) | Alertas HTML por SMTP/SSL. |
+| Frontend | **[Bootstrap 5.3](https://getbootstrap.com/)** (vía CDN jsDelivr) + JavaScript nativo | Interfaz del panel. |
+| Geolocalización | **[ip-api.com](https://ip-api.com/)** (servicio externo, plan gratuito) | País/ISP de IPs públicas, con caché local. |
+| Despliegue | **systemd** | Ejecución como servicio en la Raspberry Pi. |
+
+`python-nmap` figura en `requirements.txt` pero el código actual no lo usa.
+
+Versiones con las que se verificó el proyecto por última vez:
+Flask 3.1.3, Scapy 2.8.0, APScheduler 3.11.3, Requests 2.34.2, PyYAML 6.0.5,
+python-nmap 0.7.1 (Python 3.13.5, Debian 13).
+
+## Arquitectura
+
+```
+                    ┌─────────────────────────────────────────────┐
+                    │  src/monitor.py  (punto de entrada / CLI)   │
+                    └───────────────┬─────────────────────┬───────┘
+                                    │                     │
+              hilo "AppScheduler"   │                     │  hilo principal
+                                    ▼                     ▼
+        ┌──────────────────────────────────┐   ┌──────────────────────────┐
+        │ src/app.py  (APScheduler)        │   │ src/web.py  (Flask)      │
+        │  • descubrimiento   c/ 5 min     │   │  • páginas HTML (Jinja2) │
+        │  • captura+análisis c/10 min     │   │  • API REST /api/*       │
+        │  • inteligencia     c/24 h       │   └────────────┬─────────────┘
+        └──┬──────────┬──────────┬─────────┘                │
+           ▼          ▼          ▼                          │
+   core/scanner  core/capture  core/threat_intel            │
+   (ARP, OUI)    (Scapy sniff) (listas, geo-IP)             │
+           │          │          │                          │
+           │          ▼          │                          │
+           │    core/analyzer ◄──┘   core/alerter (SMTP)    │
+           │     (5 reglas) ───────────────►                │
+           ▼          ▼                                     ▼
+        ┌───────────────────────────────────────────────────────┐
+        │ src/database.py  →  SQLite (data/monitor.db)          │
+        └───────────────────────────────────────────────────────┘
+```
+
+El detalle de cada módulo, el flujo de datos y el esquema de la base de datos
+están en [docs/arquitectura.md](docs/arquitectura.md).
+
+## Estructura del repositorio
+
+```
+IOT-UPIICSA/
+├── src/                        Código fuente (paquete Python `src`)
+│   ├── monitor.py              Punto de entrada: CLI, arranca planificador y web
+│   ├── app.py                  Orquestador: inicializa componentes y tareas periódicas
+│   ├── web.py                  Aplicación Flask: páginas y API REST
+│   ├── config.py               Carga de config.yaml en dataclasses tipadas
+│   ├── database.py             Capa de acceso a SQLite (esquema y consultas)
+│   ├── constants.py            Tipos de evento, severidades y rangos privados
+│   └── core/                   Lógica de monitoreo
+│       ├── scanner.py          Descubrimiento ARP de dispositivos
+│       ├── capture.py          Captura de paquetes y extracción de metadatos
+│       ├── analyzer.py         Motor con las 5 reglas de detección
+│       ├── threat_intel.py     Descarga de listas negras y geolocalización
+│       ├── alerter.py          Alertas por correo electrónico
+│       └── spoofer.py          ARP spoofing (modo activo, experimental)
+├── templates/                  Plantillas Jinja2 del panel (en español)
+├── config/
+│   ├── config.yaml             Configuración (valores de ejemplo, sin credenciales)
+│   └── iot-monitor.service     Plantilla de unidad systemd
+├── scripts/
+│   └── setup.sh                Instalación de dependencias, BD y servicio
+├── docs/
+│   ├── arquitectura.md         Guía técnica: módulos, flujo, reglas, esquema BD
+│   └── api.md                  Referencia de la API REST
+├── requirements.txt            Dependencias de Python
+├── CHANGELOG.md                Historial de cambios
+├── LICENSE                     GNU GPL v3
+└── README.md
+```
+
+En tiempo de ejecución se crea `data/` (base de datos y logs); está excluida
+de git.
+
+## Requisitos
+
+**Hardware**
+- Raspberry Pi 3/4/5 o Zero 2 W (recomendado), o cualquier PC Linux x86/ARM.
+- 512 MB de RAM como mínimo (1 GB o más recomendado).
+- Conexión a la red que se quiere monitorear (Ethernet o Wi-Fi).
+
+**Software**
+- Linux (probado en Debian/Raspberry Pi OS).
+- Python 3.7 o superior, con `venv` (`sudo apt install python3-venv`).
+- Privilegios de **root**: el escaneo ARP y la captura de paquetes usan sockets
+  *raw*. El modo demostración funciona sin root.
+- Acceso a Internet para descargar las listas de amenazas y para la geolocalización.
+
+## Instalación
 
 ```bash
-# 1. Clonar el repositorio
-git clone <repo-url>
+git clone https://github.com/yaelrdf/IOT-UPIICSA.git
 cd IOT-UPIICSA
 
-# 2. Crear entorno virtual (opcional pero recomendado)
 python3 -m venv venv
 source venv/bin/activate
-
-# 3. Instalar dependencias
 pip install -r requirements.txt
-
-# 4. Ejecutar el sistema
-sudo python3 src/monitor.py
 ```
 
-## Ejecución
-
-### Modos de Ejecución
+Como alternativa, `scripts/setup.sh` instala las dependencias, crea `data/`,
+inicializa la base de datos y, si se ejecuta como root, instala la unidad systemd:
 
 ```bash
-# Ejecución normal con configuración por defecto
-sudo python3 src/monitor.py
-
-# Con datos de demostración
-sudo python3 src/monitor.py -d
-
-# Con archivo de configuración personalizado
-sudo python3 src/monitor.py -c config/mi_config.yaml
-
-# Ver ayuda
-python3 src/monitor.py --help
-```
-
-### Acceso al Dashboard
-
-Una vez ejecutado, abrir en el navegador:
-```
-http://localhost:5000
+source venv/bin/activate
+bash scripts/setup.sh          # sin root: sólo dependencias y BD
+sudo -E bash scripts/setup.sh  # con root: además crea el servicio systemd
 ```
 
 ## Configuración
 
-Editar `config/config.yaml` para personalizar:
-
-```yaml
-network:
-  interface: "eth0"          # Interfaz de red a monitorear
-  mode: "passive"            # "passive" o "active"
-  gateway_ip: "192.168.1.1"
-  subnet: "192.168.1.0/24"
-
-scan:
-  interval_sec: 300          # Intervalo entre escaneos
-
-email:
-  enabled: true
-  smtp_server: "smtp.gmail.com"
-  smtp_port: 587
-  sender_email: "tu_email@gmail.com"
-  sender_password: "tu_contraseña_app"
-  recipients: ["admin@ejemplo.com"]
-
-# ... más opciones disponibles en config/config.yaml
-```
-
-## Estructura del Proyecto
-
-```
-IOT-UPIICSA/
-├── src/                      # Código principal
-│   ├── monitor.py           # Punto de entrada
-│   ├── app.py              # Orquestador principal
-│   ├── web.py              # Servidor Flask
-│   ├── config.py           # Configuración
-│   ├── database.py         # Base de datos
-│   ├── constants.py        # Constantes
-│   ├── core/               # Módulos de funcionalidad
-│   │   ├── scanner.py      # Descubrimiento de dispositivos
-│   │   ├── capture.py      # Captura de paquetes
-│   │   ├── analyzer.py     # Motor de análisis
-│   │   ├── threat_intel.py # Inteligencia de amenazas
-│   │   ├── alerter.py      # Sistema de alertas
-│   │   └── spoofer.py      # ARP spoofing
-│   └── utils/              # Utilidades
-├── config/                 # Archivos de configuración
-│   ├── config.yaml        # Configuración principal
-│   └── iot-monitor.service # Servicio systemd
-├── docs/                   # Documentación (español)
-├── templates/              # Plantillas HTML (español)
-├── scripts/                # Scripts de instalación
-├── data/                   # Datos en tiempo de ejecución
-├── requirements.txt        # Dependencias Python
-├── LICENSE                 # Licencia MIT
-└── README.md              # Este archivo
-```
-
-Para más detalles ver [STRUCTURE.md](STRUCTURE.md) y [CLEANUP_SUMMARY.md](CLEANUP_SUMMARY.md)
-
-## Documentación Completa
-
-- [Guía del Sistema Completa](docs/GUIA_SISTEMA_ES.md)
-- [Inicio Rápido](docs/QUICKSTART_ES.md)
-- [API REST](docs/API_ES.md)
-- [Recursos Adicionales](docs/RECURSOS_ESPANOL.md)
-
-## Instalación como Servicio (Raspberry Pi)
-
-Para ejecutar como servicio systemd:
+Toda la configuración está en [`config/config.yaml`](config/config.yaml). Para
+una red real, ajusta al menos la sección `network`:
 
 ```bash
-# 1. Copiar archivo de servicio
+ip route | grep default      # → gateway_ip
+ip -br addr                  # → interface y subnet
+```
+
+| Sección | Clave | Descripción | Valor por defecto |
+|---|---|---|---|
+| `network` | `interface` | Interfaz a monitorear (`eth0`, `wlan0`, …) | `eth0` |
+| | `mode` | `passive` (sólo escucha) o `active` (ARP spoofing, experimental) | `passive` |
+| | `gateway_ip` / `subnet` | Puerta de enlace y subred en notación CIDR | `192.168.1.1` / `192.168.1.0/24` |
+| `scan` | `discovery_interval_sec` | Cada cuánto se escanea la red | `300` |
+| | `capture_duration_sec` / `capture_interval_sec` | Duración y frecuencia de cada sesión de captura | `60` / `600` |
+| | `targets` | `"all"` o lista de IPs a vigilar | `"all"` |
+| `thresholds` | `beaconing_min_connections` / `beaconing_max_cv` | Parámetros de la detección de *beaconing* | `8` / `0.20` |
+| | `volume_alert_kb_per_min` | Umbral de alto volumen (KB/min) | `2048` |
+| | `geo_alert_countries` | Códigos ISO 3166-1 alfa-2 que generan alerta | `["KP", "IR"]` |
+| | `geo_cache_hours` | Vigencia de la caché de geolocalización | `24` |
+| `email` | `enabled`, `smtp_server`, `smtp_port`, `use_ssl`, `sender_email`, `sender_password`, `recipient_email`, `alert_on_severity` | Alertas por correo. En Gmail usa una *contraseña de aplicación*. | deshabilitado |
+| `web` | `host` / `port` | Dirección del panel | `0.0.0.0` / `5000` |
+| | `secret_key` | Clave de sesión de Flask; cámbiala | `change_me` |
+| `threat_intel` | `auto_update`, `update_interval_sec`, `geo_api_url`, `sources[]` | Fuentes de listas negras (`name`, `url`, `type: ip\|domain`) | 3 fuentes, cada 24 h |
+| `database` | `path` | Ruta del archivo SQLite | `data/monitor.db` |
+| `logging` | `level`, `file`, `max_bytes`, `backup_count` | Log rotativo | `INFO`, `data/monitor.log` |
+
+> **No subas credenciales.** Para valores reales copia el archivo a
+> `config/config.local.yaml` (ignorado por git) y ejecútalo con
+> `-c config/config.local.yaml`.
+
+## Ejecución
+
+Ejecuta siempre desde la raíz del repositorio:
+
+```bash
+# Prueba rápida con datos de ejemplo (no necesita root ni red real)
+python3 src/monitor.py -d
+
+# Monitoreo real
+sudo venv/bin/python3 src/monitor.py
+
+# Otra configuración / sin panel web
+sudo venv/bin/python3 src/monitor.py -c config/config.local.yaml
+sudo venv/bin/python3 src/monitor.py --no-web
+
+python3 src/monitor.py --help
+```
+
+| Opción | Descripción |
+|---|---|
+| `-c`, `--config RUTA` | Archivo de configuración (por defecto `config/config.yaml`) |
+| `-d`, `--demo` | Inserta 5 dispositivos y 5 eventos de ejemplo en la base de datos |
+| `--no-web` | Ejecuta sólo el monitoreo, sin servidor web |
+
+Sin root, el programa pregunta si quieres continuar; el panel funciona, pero el
+escaneo y la captura fallan (aparece en el log). Después abre
+**http://localhost:5000**. Detén el programa con `Ctrl+C`.
+
+## Instalación como servicio (systemd)
+
+`sudo -E bash scripts/setup.sh` genera `/etc/systemd/system/iot-monitor.service`
+con las rutas correctas. Para hacerlo a mano, edita las rutas `/opt/iot-monitor`
+de [`config/iot-monitor.service`](config/iot-monitor.service) y luego:
+
+```bash
 sudo cp config/iot-monitor.service /etc/systemd/system/
-
-# 2. Editar la ruta en el archivo
-sudo nano /etc/systemd/system/iot-monitor.service
-# Cambiar ExecStart con la ruta correcta
-
-# 3. Recargar systemd
 sudo systemctl daemon-reload
-
-# 4. Iniciar el servicio
-sudo systemctl start iot-monitor
-sudo systemctl enable iot-monitor
-
-# 5. Verificar estado
+sudo systemctl enable --now iot-monitor
 sudo systemctl status iot-monitor
+sudo journalctl -u iot-monitor -f
 ```
 
-## Requisitos del Sistema
+## Panel web y API REST
 
-### Hardware Recomendado
-- **Raspberry Pi Zero 2 W** o superior (ARM)
-- **x86 PC/Server** para entornos de prueba
-- 512MB RAM mínimo, 1GB+ recomendado
+| Página | Ruta | Contenido |
+|---|---|---|
+| Panel de control | `/` | Estadísticas, eventos recientes y dispositivos |
+| Dispositivos | `/devices` | Inventario con bloqueo y desbloqueo |
+| Eventos | `/events` | Registro filtrable por severidad, dispositivo y estado; permite reconocer eventos |
+| Inteligencia de amenazas | `/threat-intel` | Fuentes cargadas y actualización manual |
 
-### Software
-- Debian/Ubuntu Linux
-- Python 3.7+
-- Conexión Ethernet o WiFi con modo promiscuo
+Endpoints principales (referencia completa en [docs/api.md](docs/api.md)):
 
-### Dependencias Python
-- Scapy >= 2.5.0 (captura de paquetes)
-- Flask >= 3.0.0 (servidor web)
-- APScheduler >= 3.10.0 (planificador de tareas)
-- Requests >= 2.31.0 (descargas HTTP)
-- PyYAML >= 6.0.0 (configuración)
-- python-nmap >= 0.7.1 (escaneo de puertos)
-
-## Solución de Problemas
-
-### "Permission Denied" en captura de paquetes
-```bash
-# La aplicación requiere privilegios de root
-sudo python3 src/monitor.py
+```
+GET  /api/health                     GET  /api/stats
+GET  /api/devices                    GET  /api/devices/<id>
+POST /api/devices/<id>/block         POST /api/devices/<id>/unblock
+POST /api/devices/<id>/note          GET  /api/events
+POST /api/events/<id>/acknowledge    GET  /api/connections
+GET  /api/intel/sources              POST /api/intel/refresh
 ```
 
-### "ModuleNotFoundError" en dependencias
-```bash
-# Asegurate de instalar dependencias
-pip install -r requirements.txt
-```
+> El panel y la API **no tienen autenticación**. Expónlos sólo en una red de
+> confianza o cambia `web.host` a `127.0.0.1`.
 
-### El dashboard no es accesible
-```bash
-# Verificar puerto 5000 está disponible
-sudo lsof -i :5000
-# Cambiar puerto en config/config.yaml si es necesario
-```
+## Datos generados
 
-## API REST
+| Ruta | Contenido |
+|---|---|
+| `data/monitor.db` | Base SQLite: `devices`, `events`, `connections`, `threat_intel`, `geo_cache` |
+| `data/monitor.log` | Log rotativo (10 MB × 3 por defecto) |
 
-El sistema proporciona una API REST en `http://localhost:5000/api/`
+Ambos están en `.gitignore`. Para reiniciar el sistema desde cero basta con
+borrar `data/`.
 
-Ejemplos de endpoints:
-- `GET /api/devices` - Lista de dispositivos
-- `GET /api/events` - Eventos de seguridad
-- `GET /api/status` - Estado del sistema
-- `POST /api/threat-intel/update` - Actualizar listas negras
+## Limitaciones conocidas
 
-Ver [API_ES.md](docs/API_ES.md) para documentación completa.
+Las limitaciones se documentan tal como quedaron al archivar el proyecto:
 
-## Modo Activo (ARP Spoofing)
+1. **El modo activo no está terminado.** `ARPSpoofer` se crea cuando
+   `mode: active`, pero `start()` nunca se llama, así que no se envenena ninguna
+   tabla ARP.
+2. **"Bloquear" sólo marca el dispositivo** en la base de datos y registra un
+   evento. El estado no se propaga ni al spoofer ni a la captura
+   (`PacketCapture.sync_blocked_from_db()` existe, pero nadie la llama).
+3. **Alertas por correo:** la tarea de captura envía el evento más reciente de
+   la base de datos en lugar del evento que disparó la alerta. `send_digest()`
+   no está programado.
+4. **Tarea de limpieza vacía:** `task_cleanup` no purga datos y la tabla
+   `connections` crece sin límite.
+5. **Sin autenticación** en el panel ni en la API (`login_required` no hace nada).
+6. **Fuentes externas:** las URLs de las listas negras y ip-api.com (plan
+   gratuito, HTTP, ~45 consultas/min) pueden cambiar o dejar de estar disponibles.
+7. **Sin pruebas automatizadas.** La verificación final fue manual: todas las
+   páginas y endpoints responden correctamente en modo demostración, y las cinco
+   reglas se dispararon con paquetes sintéticos. La captura real con root no se
+   volvió a probar al archivar.
+8. `src/app.py` conserva su propia función `main()` (no se usa; el punto de
+   entrada es `src/monitor.py`).
 
-⚠️ **Advertencia**: Solo usar en redes que administres.
+## Aviso de uso responsable
 
-En modo activo, el sistema puede bloquear tráfico de dispositivos comprometidos usando ARP spoofing.
+Esta herramienta captura tráfico de red y su modo activo realiza ARP spoofing
+(un ataque *man-in-the-middle*). Úsala **sólo en redes que administres o en las
+que tengas autorización explícita**. Interceptar tráfico ajeno puede ser ilegal.
 
-```yaml
-network:
-  mode: "active"   # Habilitar modo activo
-```
+## Documentación adicional
 
-## Registros y Datos
-
-- **Base de datos**: `data/monitor.db` (SQLite)
-- **Registros**: `data/monitor.log`
-- **Configuración**: `config/config.yaml`
+- [docs/arquitectura.md](docs/arquitectura.md): módulos, flujo de datos,
+  algoritmos de detección y esquema de la base de datos.
+- [docs/api.md](docs/api.md): referencia de la API REST con ejemplos.
+- [CHANGELOG.md](CHANGELOG.md): historial de cambios.
 
 ## Autores
 
-**Yael Saldaña Flores**  
-**Emanuel Giovani Luna Ramos**
+- **Yael Saldaña Flores**
+- **Emanuel Giovani Luna Ramos**
+
+Proyecto académico de la UPIICSA (Instituto Politécnico Nacional).
+
+## Licencia
+
+Distribuido bajo la **GNU General Public License v3.0**. Consulta [LICENSE](LICENSE).

@@ -68,7 +68,7 @@ class Scanner:
         Scan the network, upsert all found devices, return list of device dicts.
         Fires a NEW_DEVICE event for any device seen for the first time.
         """
-        from constants import EventType
+        from src.constants import EventType
         results = arp_scan(self.cfg.network.interface, self.cfg.network.subnet)
         devices = []
         for ip, mac, vendor in results:

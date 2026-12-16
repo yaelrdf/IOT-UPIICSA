@@ -1,4 +1,4 @@
-{% extends "base_es.html" %}
+{% extends "base.html" %}
 
 {% block title %}Dispositivos - Monitor IoT{% endblock %}
 
@@ -80,11 +80,11 @@
                         <td>
                             <div class="btn-group btn-group-sm" role="group">
                                 {% if device.is_blocked %}
-                                <button class="btn btn-outline-success" onclick="unblockDevice('{{ device.ip }}')">
+                                <button class="btn btn-outline-success" onclick="unblockDevice({{ device.id }}, '{{ device.ip }}')">
                                     ✓ Desbloquear
                                 </button>
                                 {% else %}
-                                <button class="btn btn-outline-danger" onclick="blockDevice('{{ device.ip }}')">
+                                <button class="btn btn-outline-danger" onclick="blockDevice({{ device.id }}, '{{ device.ip }}')">
                                     🚫 Bloquear
                                 </button>
                                 {% endif %}
@@ -107,9 +107,9 @@
 </div>
 
 <script>
-function blockDevice(ip) {
+function blockDevice(id, ip) {
     if (confirm(`¿Estás seguro de que deseas bloquear ${ip}?`)) {
-        fetch(`/api/devices/${ip}/block`, {
+        fetch(`/api/devices/${id}/block`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'}
         })
@@ -128,9 +128,9 @@ function blockDevice(ip) {
     }
 }
 
-function unblockDevice(ip) {
+function unblockDevice(id, ip) {
     if (confirm(`¿Estás seguro de que deseas desbloquear ${ip}?`)) {
-        fetch(`/api/devices/${ip}/unblock`, {
+        fetch(`/api/devices/${id}/unblock`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'}
         })

@@ -2,21 +2,21 @@
 Flask web application — provides REST API and HTML dashboard for the IoT monitor.
 """
 import logging
-import json
-from datetime import datetime, timedelta
+import os
+from datetime import datetime
 from functools import wraps
 
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for
-from werkzeug.security import check_password_hash, generate_password_hash
 
 from src.config import load_config
 from src.database import Database
 from src.constants import EventType, Severity
-from src.core import ThreatIntel
 
 log = logging.getLogger(__name__)
 
-app = Flask(__name__)
+# Templates live in <repo>/templates, one level above this package.
+_TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates")
+app = Flask(__name__, template_folder=_TEMPLATE_DIR)
 cfg = None
 db = None
 threat_intel = None
@@ -61,7 +61,7 @@ def index():
     high_count = sum(1 for e in recent_events if e["severity"] == "high")
 
     return render_template(
-        "dashboard_es.html",  # Spanish template
+        "dashboard.html",
         stats=stats,
         devices=devices,
         recent_events=recent_events,
@@ -76,7 +76,7 @@ def index():
 def devices_page():
     """Devices list page."""
     devices = db.get_all_devices()
-    return render_template("devices_es.html", devices=devices)  # Spanish template
+    return render_template("devices.html", devices=devices)
 
 
 @app.route("/events")
@@ -106,7 +106,7 @@ def events_page():
     devices = db.get_all_devices()
 
     return render_template(
-        "events_es.html",  # Spanish template
+        "events.html",
         events=events,
         devices=devices,
         severity_filter=severity_filter or "all",
@@ -124,14 +124,14 @@ def threat_intel_page():
     
     # Create stats dictionary for template
     intel_stats = {
-        "total_ips": intel_counts.get("total_ips", 0),
-        "total_domains": intel_counts.get("total_domains", 0),
+        "total_ips": intel_counts.get("ip", 0),
+        "total_domains": intel_counts.get("domain", 0),
         "active_sources": len(intel_sources) if intel_sources else 0,
         "last_update": "Hace menos de 24 horas"  # Default
     }
     
     return render_template(
-        "threat_intel_es.html",  # Spanish template
+        "threat_intel.html",
         sources=intel_sources,
         counts=intel_counts,
         intel_stats=intel_stats,
@@ -198,7 +198,7 @@ def api_acknowledge_event(event_id):
     """Acknowledge an event."""
     try:
         db.acknowledge_event(event_id)
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "success": True})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 
@@ -222,7 +222,7 @@ def api_block_device(device_id):
             device_id=device_id,
         )
 
-        return jsonify({"ok": True, "message": f"Device {device['ip']} blocked"})
+        return jsonify({"ok": True, "success": True, "message": f"Device {device['ip']} blocked"})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 
@@ -246,7 +246,7 @@ def api_unblock_device(device_id):
             device_id=device_id,
         )
 
-        return jsonify({"ok": True, "message": f"Device {device['ip']} unblocked"})
+        return jsonify({"ok": True, "success": True, "message": f"Device {device['ip']} unblocked"})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 
@@ -262,7 +262,7 @@ def api_set_device_note(device_id):
         conn.execute("UPDATE devices SET notes=? WHERE id=?", (note, device_id))
         conn.commit()
 
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "success": True})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 
@@ -301,7 +301,7 @@ def api_intel_refresh():
         intel = threat_intel
         if intel is None:
             try:
-                import app as app_module
+                from src import app as app_module
                 intel = app_module.threat_intel
             except ImportError:
                 pass
@@ -376,7 +376,6 @@ def timeago_filter(iso_string):
 @app.template_filter("severity_badge")
 def severity_badge(severity):
     """Return Bootstrap class for severity level."""
-    from constants import Severity
     color_map = {
         Severity.CRITICAL: "danger",
         Severity.HIGH: "warning",
@@ -388,7 +387,7 @@ def severity_badge(severity):
 
 if __name__ == "__main__":
     # For testing only; normally run via the main app
-    cfg = load_config("config.yaml")
+    cfg = load_config("config/config.yaml")
     db = Database(cfg.database.path)
     init_web_app(cfg, db)
     app.run(host=cfg.web.host, port=cfg.web.port, debug=cfg.web.debug)

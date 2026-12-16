@@ -1,3 +1,8 @@
+# Plantilla de servicio systemd para el Monitor de Seguridad IoT.
+#
+# Reemplaza /opt/iot-monitor por la ruta donde clonaste el repositorio
+# (y /opt/iot-monitor/venv/bin/python3 por tu intérprete si no usas venv).
+# scripts/setup.sh genera e instala este archivo automáticamente con las rutas correctas.
 [Unit]
 Description=IoT Network Security Monitor
 After=network-online.target
@@ -6,17 +11,14 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=%i
-ExecStart=/usr/bin/python3 %i/monitor.py
+WorkingDirectory=/opt/iot-monitor
+ExecStart=/opt/iot-monitor/venv/bin/python3 /opt/iot-monitor/src/monitor.py -c /opt/iot-monitor/config/config.yaml
 Restart=always
 RestartSec=10
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=iot-monitor
-
-# Security settings
 PrivateTmp=true
-NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target

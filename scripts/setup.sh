@@ -1,10 +1,11 @@
 #!/bin/bash
 # IoT Network Security Monitor — Installation & Setup Script
-# Run as: bash setup.sh (with or without sudo)
+# Run from anywhere: bash scripts/setup.sh  (sudo optional, needed for systemd)
 
 set -e
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Repository root = parent of this scripts/ directory
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "=================================================="
@@ -46,19 +47,19 @@ $PIP_CMD install -r requirements.txt --quiet && echo "  Done!"
 # Create data directory
 echo ""
 echo "✓ Creating data directories…"
-mkdir -p data logs
+mkdir -p data
 
 # Initialize database
 echo ""
 echo "✓ Initializing database…"
-python3 -c "from database import Database; db = Database('data/monitor.db'); db.init_schema(); print('  Database ready!')" || {
+python3 -c "from src.database import Database; db = Database('data/monitor.db'); db.init_schema(); print('  Database ready!')" || {
     echo "  ✗ Failed to initialize database"
     echo "  Make sure all dependencies are installed: $PIP_CMD install -r requirements.txt"
     exit 1
 }
 
-# Create systemd service file (only if running with sudo)
-if [[ -n "$NEEDS_SUDO" ]]; then
+# Create systemd service file (only when running as root)
+if [[ $EUID -eq 0 ]]; then
     echo ""
     echo "✓ Creating systemd service…"
     SERVICE_FILE="/etc/systemd/system/iot-monitor.service"
@@ -70,7 +71,7 @@ if [[ -n "$NEEDS_SUDO" ]]; then
         PYTHON_PATH="/usr/bin/python3"
     fi
     
-    sudo bash -c "cat > '$SERVICE_FILE' << 'SERVICEOF'
+    bash -c "cat > '$SERVICE_FILE' << 'SERVICEOF'
 [Unit]
 Description=IoT Network Security Monitor
 After=network-online.target
@@ -80,7 +81,7 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=$SCRIPT_DIR
-ExecStart=$PYTHON_PATH $SCRIPT_DIR/monitor.py
+ExecStart=$PYTHON_PATH $SCRIPT_DIR/src/monitor.py -c $SCRIPT_DIR/config/config.yaml
 Restart=always
 RestartSec=10
 StandardOutput=journal
@@ -92,19 +93,19 @@ WantedBy=multi-user.target
 SERVICEOF"
     
     echo "  Created: $SERVICE_FILE"
-    sudo systemctl daemon-reload
+    systemctl daemon-reload
 else
     echo ""
     echo "ℹ️  Skipping systemd service setup (run with sudo for this feature)"
 fi
 
 # Configure firewall (optional, requires sudo)
-if command -v ufw &> /dev/null && [[ -n "$NEEDS_SUDO" ]]; then
+if command -v ufw &> /dev/null && [[ $EUID -eq 0 ]]; then
     echo ""
     read -p "Do you want to allow web access on port 5000? (y/n) " -n 1 -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then
-        sudo ufw allow 5000/tcp
+        ufw allow 5000/tcp
         echo "  Opened firewall for port 5000"
     fi
 fi
@@ -118,16 +119,16 @@ echo ""
 echo "Next steps:"
 echo ""
 echo "1. Edit configuration:"
-echo "   nano config.yaml"
+echo "   nano config/config.yaml"
 echo ""
 echo "2. Test with demo data:"
 if [[ -n "$VIRTUAL_ENV" ]]; then
-    echo "   python3 monitor.py -d"
+    echo "   python3 src/monitor.py -d"
 else
-    echo "   sudo python3 monitor.py -d"
+    echo "   sudo python3 src/monitor.py -d"
 fi
 echo ""
-if [[ -n "$NEEDS_SUDO" ]]; then
+if [[ $EUID -eq 0 ]]; then
     echo "3. Start the service:"
     echo "   sudo systemctl start iot-monitor"
     echo "   sudo systemctl enable iot-monitor  # Enable at boot"
@@ -137,7 +138,7 @@ if [[ -n "$NEEDS_SUDO" ]]; then
     echo "   sudo journalctl -u iot-monitor -f  # View logs"
 else
     echo "3. For systemd service setup (requires sudo):"
-    echo "   Run setup again with: sudo bash setup.sh"
+    echo "   Run setup again with: sudo bash scripts/setup.sh"
 fi
 echo ""
 echo "5. Access web dashboard:"
@@ -148,7 +149,7 @@ if [[ -z "$VIRTUAL_ENV" ]]; then
     echo "   Use a virtual environment for cleaner setup:"
     echo "   $ python3 -m venv venv"
     echo "   $ source venv/bin/activate"
-    echo "   $ bash setup.sh"
+    echo "   $ bash scripts/setup.sh"
     echo ""
 fi
 echo "=================================================="

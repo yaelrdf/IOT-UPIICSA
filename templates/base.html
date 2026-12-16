@@ -225,17 +225,17 @@
                 <div class="sidebar-sticky">
                     <ul class="nav flex-column">
                         <li class="nav-item">
-                            <a class="nav-link {% if request.endpoint == 'dashboard' %}active{% endif %}" href="/">
+                            <a class="nav-link {% if request.endpoint == 'index' %}active{% endif %}" href="/">
                                 📊 Panel de Control
                             </a>
                         </li>
                         <li class="nav-item">
-                            <a class="nav-link {% if request.endpoint == 'devices' %}active{% endif %}" href="/devices">
+                            <a class="nav-link {% if request.endpoint == 'devices_page' %}active{% endif %}" href="/devices">
                                 📱 Dispositivos
                             </a>
                         </li>
                         <li class="nav-item">
-                            <a class="nav-link {% if request.endpoint == 'events' %}active{% endif %}" href="/events">
+                            <a class="nav-link {% if request.endpoint == 'events_page' %}active{% endif %}" href="/events">
                                 📋 Eventos
                             </a>
                         </li>

@@ -6,6 +6,7 @@ __pycache__/
 .Python
 env/
 venv/
+.venv/
 ENV/
 build/
 develop-eggs/
@@ -22,9 +23,6 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-src/__pycache__/
-src/core/__pycache__/
-src/utils/__pycache__/
 
 # IDE
 .vscode/
@@ -34,16 +32,13 @@ src/utils/__pycache__/
 *~
 .DS_Store
 
-# Project specific
+# Project specific (runtime database and logs)
 data/
-data/monitor.db
-data/monitor.db-wal
-data/monitor.db-shm
-data/monitor.log*
 logs/
 
-# Config with credentials (keep template)
+# Config with real credentials (config/config.yaml stays a template)
 config.local.yaml
+config/*.local.yaml
 
 # Testing
 .pytest_cache/
@@ -51,7 +46,6 @@ config.local.yaml
 htmlcov/
 
 # OS
-.DS_Store
 Thumbs.db
 
 # Misc

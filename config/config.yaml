@@ -27,9 +27,9 @@ email:
   smtp_server: "smtp.gmail.com"
   smtp_port: 465
   use_ssl: true
-  sender_email: "your.monitor@gmail.com"
+  sender_email: "monitor@example.com"
   sender_password: "your_app_password"   # Gmail App Password (not your real pwd)
-  recipient_email: "you@email.com"
+  recipient_email: "admin@example.com"
   alert_on_severity: ["high", "critical"]
 
 thresholds:
@@ -46,29 +46,8 @@ thresholds:
 web:
   host: "0.0.0.0"
   port: 5000
-  secret_key: "change_this_to_a_random_32char_string!!"
+  secret_key: "change_me"       # Generate one: python3 -c "import secrets; print(secrets.token_hex(32))"
   debug: false
-
-threat_intel:
-  auto_update: true                    # Auto-update blocklists on startup
-  update_interval_sec: 86400          # Update every 24 hours
-  geo_api_url: "http://ip-api.com/json/{ip}?fields=countryCode,country,isp,org"
-  sources:
-    - name: "feodo_tracker"
-      type: "ip"
-      url: "https://sslbl.abuse.ch/blacklist/feodo_server.txt"
-    - name: "urlhaus_malware_ips"
-      type: "ip"
-      url: "https://urlhaus-api.abuse.ch/downloads/csv_ip_blacklist/"
-    - name: "botnet_ips"
-      type: "ip"
-      url: "https://botcc.abuse.ch/feeds/plain_botnet_c2/"
-    - name: "emerging_threats"
-      type: "ip"
-      url: "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"
-    - name: "urlhaus_domains"
-      type: "domain"
-      url: "https://urlhaus-api.abuse.ch/downloads/csv_domain_blacklist/"
 
 database:
   path: "data/monitor.db"
@@ -80,7 +59,7 @@ logging:
   backup_count: 3
 
 threat_intel:
-  auto_update: true
+  auto_update: true             # Update blocklists periodically
   update_interval_sec: 86400    # 24 hours
   geo_api_url: "http://ip-api.com/json/{ip}?fields=countryCode,country,isp,org"
   sources:
